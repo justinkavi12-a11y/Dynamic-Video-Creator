@@ -352,12 +352,12 @@ export default function HomePage() {
                   Duration: <span className="text-primary">{durationSecs}s</span>
                 </label>
                 <Slider
-                  min={10} max={120} step={5} value={[durationSecs]}
+                  min={10} max={600} step={5} value={[durationSecs]}
                   onValueChange={([v]) => { setDurationSecs(v); setCurrentFrame(0); }}
                   data-testid="slider-duration"
                 />
                 <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                  <span>10s</span><span>60s</span><span>120s</span>
+                  <span>10s</span><span>2min</span><span>5min</span><span>10min</span>
                 </div>
               </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
-import { lerp, formatValue, getFlagEmoji } from "@/lib/chartUtils";
+import { lerp, formatValue } from "@/lib/chartUtils";
+import { getCachedFlag, preloadFlags } from "@/lib/flagCache";
 
 export interface RankingEntry {
   name: string;
@@ -36,13 +37,12 @@ interface Props {
   settings: CanvasSettings;
   currentFrame: number;
   totalFrames: number;
-  fps?: number;
+  onFlagsReady?: () => void;
 }
 
 function roundedRect(
   ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number,
-  r: number
+  x: number, y: number, w: number, h: number, r: number
 ) {
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -137,163 +137,163 @@ export function drawFrame(
   const topBars = interpolated.slice(0, numBars);
 
   // ── Layout constants ──────────────────────────────────────────────────────
-  // Title area
   const titleFontSz = isVertical ? 24 : 22;
-  const titleH = titleFontSz * 2.8;
-
-  // Footer (year display)
+  const titleH = titleFontSz * 3.0;
   const yearFontSz = isVertical ? 80 : 72;
-  const footerH = yearFontSz + 24;
+  const footerH = yearFontSz + 20;
+  const padOuter = isVertical ? 28 : 40;
 
-  // Padding
-  const padOuter = isVertical ? 28 : 36;
-
-  // Name column: right-aligned names on the LEFT
-  // Measure longest name to set column width
+  // Measure names for left column width
   ctx.font = `600 ${isVertical ? 15 : 14}px Inter, sans-serif`;
-  let maxNameW = 60;
+  let maxNameW = 50;
   topBars.forEach(e => {
     const w = ctx.measureText(e.name).width;
     if (w > maxNameW) maxNameW = w;
   });
-  const nameColW = Math.min(maxNameW + 16, isVertical ? 140 : 180);
+  const nameColW = Math.min(maxNameW + 8, isVertical ? 150 : 200);
 
-  // Flag box dimensions
-  const barH = Math.max(isVertical ? 28 : 26, (H - titleH - footerH - padOuter * 2 - (numBars - 1) * 6) / numBars);
-  const flagBoxH = Math.round(barH * 0.80);
-  const flagBoxW = Math.round(flagBoxH * 1.45); // ~3:2 flag ratio
-  const flagGap = 6; // gap between bar end and flag box
-  const valueAreaW = isVertical ? 90 : 100; // space for value number after flag
+  // Flag box: 40×30 pixel ratio (3:2)
+  const barGap = 5;
+  const barH = Math.max(
+    isVertical ? 30 : 28,
+    Math.floor((H - titleH - footerH - padOuter * 2 - barGap * (numBars - 1)) / numBars)
+  );
+  const flagBoxH = Math.round(barH * 0.72);
+  const flagBoxW = Math.round(flagBoxH * (40 / 30)); // keep 4:3 flag ratio
+  const flagGap = 7;    // gap between bar right edge and flag box left edge
+  const valueAreaW = isVertical ? 88 : 96;
 
-  // Bar area
-  const barAreaX = padOuter + nameColW + 8;
+  const barAreaX = padOuter + nameColW + 10;
   const barAreaW = W - barAreaX - flagGap - flagBoxW - valueAreaW - padOuter;
   const barAreaY = titleH;
-
-  const barGap = 6;
   const totalBarH = numBars * barH + (numBars - 1) * barGap;
-  const barsStartY = barAreaY + (H - titleH - footerH - totalBarH) / 2;
+  const barsStartY = barAreaY + Math.max(0, (H - titleH - footerH - totalBarH) / 2);
 
   // ── Grid lines ────────────────────────────────────────────────────────────
-  const gridSteps = 4;
   ctx.strokeStyle = gridColor;
   ctx.lineWidth = 1;
-  for (let i = 1; i <= gridSteps; i++) {
-    const x = Math.round(barAreaX + (barAreaW * i) / gridSteps);
+  for (let i = 1; i <= 4; i++) {
+    const x = Math.round(barAreaX + (barAreaW * i) / 4);
     ctx.beginPath();
-    ctx.moveTo(x, barAreaY);
+    ctx.moveTo(x, barAreaY + 4);
     ctx.lineTo(x, H - footerH);
     ctx.stroke();
   }
 
-  // ── Draw each bar ─────────────────────────────────────────────────────────
-  const fontSz = Math.max(isVertical ? 13 : 12, Math.min(isVertical ? 16 : 15, barH * 0.46));
-  const barRadius = Math.round(barH * 0.18);
+  // ── Draw bars ─────────────────────────────────────────────────────────────
+  const fontSz = Math.max(isVertical ? 13 : 12, Math.min(isVertical ? 16 : 15, barH * 0.44));
+  const barRadius = Math.round(barH * 0.16);
 
   topBars.forEach((entry, i) => {
-    const barW = Math.max(barRadius * 2 + 2, (entry.value / maxVal) * barAreaW);
+    const barW = Math.max(barRadius * 2 + 4, (entry.value / maxVal) * barAreaW);
     const y = barsStartY + i * (barH + barGap);
-    const barX = barAreaX;
     const midY = y + barH / 2;
 
-    // ── Country name (right-aligned, left of bar) ─────────────────────────
+    // Country name — right-aligned to bar left edge
     ctx.font = `600 ${fontSz}px Inter, sans-serif`;
     ctx.fillStyle = fgColor;
     ctx.textBaseline = "middle";
     ctx.textAlign = "right";
     ctx.fillText(entry.name, barAreaX - 10, midY);
 
-    // ── Colored bar ───────────────────────────────────────────────────────
-    ctx.shadowColor = "transparent";
+    // Colored bar with rounded right corners only
     ctx.fillStyle = entry.color;
-    roundedRect(ctx, barX, y, barW, barH, barRadius);
+    roundedRect(ctx, barAreaX, y, barW, barH, barRadius);
     ctx.fill();
 
-    // ── Flag box at right end of bar ──────────────────────────────────────
-    const flagBoxX = barX + barW + flagGap;
+    // ── Flag box: sits just outside the bar's right edge ─────────────────
+    const flagBoxX = barAreaX + barW + flagGap;
     const flagBoxY = y + (barH - flagBoxH) / 2;
-    const flagBoxRadius = Math.round(flagBoxH * 0.14);
+    const flagBoxRadius = Math.round(flagBoxH * 0.12);
 
-    // White/dark background for flag box
-    ctx.fillStyle = isDark ? "#2a2a2e" : "#f0f0f0";
+    // Flag box background
+    ctx.fillStyle = isDark ? "#27272a" : "#f4f4f5";
     roundedRect(ctx, flagBoxX, flagBoxY, flagBoxW, flagBoxH, flagBoxRadius);
     ctx.fill();
 
-    // Thin border around flag box
-    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)";
+    // Subtle border
+    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.10)";
     ctx.lineWidth = 1;
     roundedRect(ctx, flagBoxX, flagBoxY, flagBoxW, flagBoxH, flagBoxRadius);
     ctx.stroke();
 
-    // Flag emoji inside box (clipped to box)
-    const flagEmoji = getFlagEmoji(entry.countryCode);
-    const flagFontSz = flagBoxH * 0.82;
-    ctx.save();
-    roundedRect(ctx, flagBoxX, flagBoxY, flagBoxW, flagBoxH, flagBoxRadius);
-    ctx.clip();
-    ctx.font = `${flagFontSz}px serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(flagEmoji, flagBoxX + flagBoxW / 2, flagBoxY + flagBoxH / 2 + 1);
-    ctx.restore();
+    // Draw real flag image (loaded from flagcdn.com)
+    const flagImg = getCachedFlag(entry.countryCode);
+    if (flagImg) {
+      // Clip to flag box shape, draw image, restore
+      ctx.save();
+      roundedRect(ctx, flagBoxX, flagBoxY, flagBoxW, flagBoxH, flagBoxRadius);
+      ctx.clip();
+      ctx.drawImage(flagImg, flagBoxX, flagBoxY, flagBoxW, flagBoxH);
+      ctx.restore();
+    } else {
+      // Fallback: show 2-letter country code inside box
+      ctx.font = `700 ${Math.round(flagBoxH * 0.42)}px Inter, sans-serif`;
+      ctx.fillStyle = mutedColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        (entry.countryCode ?? "??").toUpperCase().slice(0, 2),
+        flagBoxX + flagBoxW / 2,
+        flagBoxY + flagBoxH / 2
+      );
+    }
 
-    // ── Value number (after flag box) ──────────────────────────────────────
-    const valText = formatValue(entry.value, unit);
+    // Value number — right of flag box
     ctx.font = `700 ${fontSz}px Inter, sans-serif`;
     ctx.fillStyle = fgColor;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(valText, flagBoxX + flagBoxW + 8, midY);
+    ctx.fillText(formatValue(entry.value, unit), flagBoxX + flagBoxW + 7, midY);
   });
 
-  // ── Title ────────────────────────────────────────────────────────────────
+  // ── Title ─────────────────────────────────────────────────────────────────
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  const tFontSz = isVertical ? 20 : 18;
+  const tFontSz = isVertical ? 20 : 19;
   ctx.font = `700 ${tFontSz}px Inter, sans-serif`;
   ctx.fillStyle = fgColor;
-  const titleLines = wrapText(ctx, topic, W - padOuter * 2 - (isVertical ? 0 : yearFontSz * 3));
+  const titleLines = wrapText(ctx, topic, W - padOuter * 2 - 120);
   titleLines.slice(0, 2).forEach((line, li) => {
     ctx.fillText(line, padOuter, 14 + li * (tFontSz + 5));
   });
 
-  // Unit label under title
+  // Unit label
   ctx.font = `400 ${isVertical ? 13 : 12}px Inter, sans-serif`;
   ctx.fillStyle = mutedColor;
-  ctx.fillText(unit, padOuter, 14 + Math.min(titleLines.length, 2) * (tFontSz + 5) + 2);
+  ctx.fillText(unit, padOuter, 14 + Math.min(titleLines.length, 2) * (tFontSz + 5) + 3);
 
-  // ── Year display (bottom right) ───────────────────────────────────────────
+  // ── Year display — bottom right ───────────────────────────────────────────
   const yearStr = Math.round(currentYear).toString();
   const yearX = W - padOuter;
-  const yearY = H - 16;
+  const yearY = H - 12;
 
-  // Shadow year
   ctx.font = `900 ${yearFontSz}px Inter, sans-serif`;
   ctx.textAlign = "right";
   ctx.textBaseline = "bottom";
-  ctx.fillStyle = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
+  // shadow
+  ctx.fillStyle = isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)";
   ctx.fillText(yearStr, yearX + 4, yearY + 4);
-  // Main year
-  ctx.fillStyle = isDark ? "rgba(255,255,255,0.70)" : "rgba(0,0,0,0.65)";
+  // main
+  ctx.fillStyle = isDark ? "rgba(255,255,255,0.68)" : "rgba(0,0,0,0.62)";
   ctx.fillText(yearStr, yearX, yearY);
-
   ctx.textAlign = "left";
 
-  // ── Decoration emoji (right side, vertical space) ─────────────────────────
+  // ── Decoration emoji ──────────────────────────────────────────────────────
   if (settings.decorationEmoji && !isVertical) {
-    const decoSz = Math.min(H * 0.22, 120);
-    ctx.font = `${decoSz}px serif`;
+    const decoSz = Math.min(H * 0.20, 110);
+    ctx.font = `${decoSz}px 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.globalAlpha = 0.75;
-    ctx.fillText(settings.decorationEmoji, W - padOuter - decoSz * 0.3, H - footerH - 12);
+    ctx.globalAlpha = 0.7;
+    ctx.fillText(settings.decorationEmoji, W - padOuter - decoSz * 0.3, H - footerH - 8);
     ctx.globalAlpha = 1;
     ctx.textAlign = "left";
   }
 
   // ── Overlay image ─────────────────────────────────────────────────────────
   if (overlayImage) {
-    const imgW = Math.min(W * 0.2 * settings.overlayScale, 180);
+    const imgW = Math.min(W * 0.20 * settings.overlayScale, 180);
     const imgH = imgW * (overlayImage.height / overlayImage.width);
     ctx.save();
     ctx.globalAlpha = 0.9;
@@ -310,9 +310,28 @@ export function BarChartCanvas({
   settings,
   currentFrame,
   totalFrames,
+  onFlagsReady,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayImageRef = useRef<HTMLImageElement | null>(null);
+  const flagsLoadedRef = useRef(false);
+
+  // Collect all country codes from snapshots and preload flags
+  useEffect(() => {
+    if (snapshots.length === 0) return;
+    const codes = new Set<string>();
+    snapshots.forEach(snap => snap.entries.forEach(e => codes.add(e.countryCode)));
+    flagsLoadedRef.current = false;
+    preloadFlags([...codes]).then(() => {
+      flagsLoadedRef.current = true;
+      onFlagsReady?.();
+      // Trigger a re-draw once flags are loaded
+      const canvas = canvasRef.current;
+      if (canvas) {
+        drawFrame(canvas, snapshots, unit, topic, dataSource, settings, currentFrame, totalFrames, overlayImageRef.current);
+      }
+    });
+  }, [snapshots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (settings.overlayImageSrc) {
@@ -333,16 +352,14 @@ export function BarChartCanvas({
   useEffect(() => { draw(); }, [draw]);
 
   const isVertical = settings.format === "9:16";
-  const W = isVertical ? 720 : 1280;
-  const H = isVertical ? 1280 : 720;
   const displayW = isVertical ? 300 : 640;
   const displayH = isVertical ? 533 : 360;
 
   return (
     <canvas
       ref={canvasRef}
-      width={W}
-      height={H}
+      width={isVertical ? 720 : 1280}
+      height={isVertical ? 1280 : 720}
       style={{ width: displayW, height: displayH }}
       className="rounded-xl shadow-lg border border-border"
       data-testid="canvas-preview"

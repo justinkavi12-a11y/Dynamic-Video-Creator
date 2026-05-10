@@ -18,6 +18,7 @@ interface Props {
 export function VideoExporter({ snapshots, unit, topic, dataSource, settings, totalFrames, overlayImageSrc }: Props) {
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef(false);
 
@@ -26,33 +27,122 @@ export function VideoExporter({ snapshots, unit, topic, dataSource, settings, to
   const H = isVertical ? 1280 : 720;
   const FPS = 30;
 
-  async function handleExport() {
-    if (!("VideoEncoder" in window)) {
-      setError("Your browser does not support WebCodecs VideoEncoder. Please use Chrome 94+ or Edge 94+.");
+  const filename = `${topic.slice(0, 50).replace(/\s+/g, "_")}.webm`;
+
+  // ── Load helpers ──────────────────────────────────────────────────────────
+  async function loadOverlay(): Promise<HTMLImageElement | null> {
+    if (!overlayImageSrc) return null;
+    return new Promise<HTMLImageElement>((res, rej) => {
+      const img = new Image();
+      img.src = overlayImageSrc;
+      img.onload = () => res(img);
+      img.onerror = rej;
+    });
+  }
+
+  async function loadFlags() {
+    const codes = new Set<string>();
+    snapshots.forEach(snap => snap.entries.forEach(e => codes.add(e.countryCode)));
+    await preloadFlags([...codes]);
+  }
+
+  // ── Fast export: MediaRecorder records the canvas while animation plays ───
+  async function handleFastExport() {
+    if (!("MediaRecorder" in window)) {
+      setError("MediaRecorder not supported. Use the Standard export instead.");
       return;
     }
 
     setExporting(true);
     setError(null);
     setProgress(0);
+    setStatusMsg("Loading flags…");
     cancelRef.current = false;
 
     try {
-      // Pre-load overlay image
-      let overlayImage: HTMLImageElement | null = null;
-      if (overlayImageSrc) {
-        overlayImage = await new Promise<HTMLImageElement>((res, rej) => {
-          const img = new Image();
-          img.src = overlayImageSrc;
-          img.onload = () => res(img);
-          img.onerror = rej;
-        });
-      }
+      const [overlayImage] = await Promise.all([loadOverlay(), loadFlags()]);
 
-      // Pre-load all flags
-      const codes = new Set<string>();
-      snapshots.forEach(snap => snap.entries.forEach(e => codes.add(e.countryCode)));
-      await preloadFlags([...codes]);
+      // Create a canvas that MediaRecorder can capture
+      const canvas = document.createElement("canvas");
+      canvas.width = W;
+      canvas.height = H;
+      canvas.style.position = "fixed";
+      canvas.style.opacity = "0";
+      canvas.style.pointerEvents = "none";
+      document.body.appendChild(canvas);
+
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
+        ? "video/webm;codecs=vp8"
+        : "video/webm";
+
+      const stream = canvas.captureStream(FPS);
+      const recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 6_000_000,
+      });
+
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+
+      await new Promise<void>((resolve, reject) => {
+        recorder.onerror = () => reject(new Error("MediaRecorder error"));
+        recorder.onstop = () => resolve();
+        recorder.start(100); // collect chunks every 100ms
+
+        setStatusMsg("Recording…");
+
+        let frame = 0;
+        const FRAME_MS = 1000 / FPS;
+
+        const tick = () => {
+          if (cancelRef.current || frame >= totalFrames) {
+            recorder.stop();
+            return;
+          }
+
+          drawFrame(canvas, snapshots, unit, topic, dataSource, settings, frame, totalFrames, overlayImage);
+          frame++;
+          setProgress(Math.round((frame / totalFrames) * 100));
+
+          setTimeout(tick, FRAME_MS);
+        };
+
+        setTimeout(tick, 0);
+      });
+
+      document.body.removeChild(canvas);
+
+      if (!cancelRef.current) {
+        setStatusMsg("Saving…");
+        const blob = new Blob(chunks, { type: "video/webm" });
+        triggerDownload(blob, filename);
+        setProgress(100);
+        setStatusMsg("");
+      }
+    } catch (e) {
+      setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  // ── Standard export: WebCodecs, faster than real-time but needs Chrome ────
+  async function handleWebCodecsExport() {
+    if (!("VideoEncoder" in window)) {
+      setError("WebCodecs not supported. Please use Chrome 94+ or Edge 94+.");
+      return;
+    }
+
+    setExporting(true);
+    setError(null);
+    setProgress(0);
+    setStatusMsg("Loading flags…");
+    cancelRef.current = false;
+
+    try {
+      const [overlayImage] = await Promise.all([loadOverlay(), loadFlags()]);
 
       const chunks: EncodedVideoChunk[] = [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -66,11 +156,12 @@ export function VideoExporter({ snapshots, unit, topic, dataSource, settings, to
         codec: "vp8",
         width: W,
         height: H,
-        bitrate: 4_000_000,
+        bitrate: 5_000_000,
         framerate: FPS,
       });
 
       const offscreen = new OffscreenCanvas(W, H);
+      setStatusMsg("Rendering frames…");
 
       for (let frame = 0; frame < totalFrames; frame++) {
         if (cancelRef.current) break;
@@ -81,38 +172,46 @@ export function VideoExporter({ snapshots, unit, topic, dataSource, settings, to
           frame, totalFrames, overlayImage
         );
 
-        const bitmap = await createImageBitmap(offscreen);
-        const videoFrame = new VideoFrame(bitmap, {
-          timestamp: (frame / FPS) * 1_000_000,
-          duration: (1 / FPS) * 1_000_000,
+        // VideoFrame can take OffscreenCanvas directly — no createImageBitmap needed
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const videoFrame = new (window as any).VideoFrame(offscreen, {
+          timestamp: Math.round((frame / FPS) * 1_000_000),
+          duration: Math.round((1 / FPS) * 1_000_000),
         });
 
         encoder.encode(videoFrame, { keyFrame: frame % (FPS * 2) === 0 });
         videoFrame.close();
-        bitmap.close();
 
         setProgress(Math.round((frame / totalFrames) * 88));
-        // Yield to UI every 10 frames
-        if (frame % 10 === 0) await new Promise(r => setTimeout(r, 0));
+
+        // Yield to UI every 30 frames to keep browser responsive
+        if (frame % 30 === 0) await new Promise(r => setTimeout(r, 0));
       }
 
       await encoder.flush();
       encoder.close();
+
       setProgress(95);
+      setStatusMsg("Muxing…");
 
       const blob = buildWebM(chunks, W, H, FPS, totalFrames);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${topic.slice(0, 50).replace(/\s+/g, "_")}.webm`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerDownload(blob, filename);
       setProgress(100);
+      setStatusMsg("");
     } catch (e) {
       setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setExporting(false);
     }
+  }
+
+  function triggerDownload(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -124,18 +223,27 @@ export function VideoExporter({ snapshots, unit, topic, dataSource, settings, to
         <div className="space-y-1">
           <Progress value={progress} className="h-2" />
           <p className="text-xs text-muted-foreground">
-            {progress < 90 ? `Rendering frames… ${progress}%` : "Muxing video…"}
+            {statusMsg} {progress > 0 && progress < 100 ? `${progress}%` : ""}
           </p>
         </div>
       )}
       <div className="flex gap-2">
         <Button
-          onClick={handleExport}
+          onClick={handleFastExport}
           disabled={exporting}
           className="flex-1"
-          data-testid="button-export-video"
+          data-testid="button-export-fast"
         >
-          {exporting ? "Rendering…" : "Export Video (.webm)"}
+          {exporting ? "Exporting…" : "Download Video"}
+        </Button>
+        <Button
+          variant="outline"
+          onClick={handleWebCodecsExport}
+          disabled={exporting}
+          title="Higher quality, renders all frames at once (Chrome/Edge only)"
+          data-testid="button-export-hq"
+        >
+          HQ
         </Button>
         {exporting && (
           <Button variant="outline" onClick={() => { cancelRef.current = true; }} data-testid="button-cancel-export">
@@ -143,11 +251,14 @@ export function VideoExporter({ snapshots, unit, topic, dataSource, settings, to
           </Button>
         )}
       </div>
+      <p className="text-xs text-muted-foreground">
+        Download Video records in real-time. HQ renders all frames at once (Chrome/Edge).
+      </p>
     </div>
   );
 }
 
-// Minimal WebM muxer
+// Minimal WebM muxer (used by HQ/WebCodecs path)
 function buildWebM(chunks: EncodedVideoChunk[], w: number, h: number, fps: number, totalFrames: number): Blob {
   function vi(n: number, len: number): Uint8Array {
     const a = new Uint8Array(len);
@@ -222,13 +333,11 @@ function buildWebM(chunks: EncodedVideoChunk[], w: number, h: number, fps: numbe
     chunk.copyTo(data);
     const tc = Math.round(chunk.timestamp / 1000) & 0x7fff;
     const hdr = new Uint8Array([0x81, (tc >> 8) & 0xff, tc & 0xff, chunk.type === "key" ? 0x80 : 0x00]);
-    const sb = cat(hdr, data);
-    return el([0xa3], sb);
+    return el([0xa3], cat(hdr, data));
   });
 
   const clusterData = cat(el([0xe7], vi(0,4)), ...simpleBlocks);
   const cluster = elUnknown([0x1f,0x43,0xb6,0x75], clusterData);
-
   const segment = elUnknown([0x18,0x53,0x80,0x67], cat(info, tracks, cluster));
   return new Blob([header, segment], { type: "video/webm" });
 }

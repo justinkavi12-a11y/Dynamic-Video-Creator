@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from "react";
-import { lerp, formatValue } from "@/lib/chartUtils";
+import { lerp, easeInOut, formatValue } from "@/lib/chartUtils";
 import { getCachedFlag, preloadFlags } from "@/lib/flagCache";
 
 export interface RankingEntry {
@@ -106,35 +106,56 @@ export function drawFrame(
   // ── Interpolate between snapshots ─────────────────────────────────────────
   const snapshotProgress = (frame / Math.max(totalFrames - 1, 1)) * (snapshots.length - 1);
   const snapshotIdx = Math.min(Math.floor(snapshotProgress), snapshots.length - 2);
-  const t = Math.max(0, Math.min(1, snapshotProgress - snapshotIdx));
+  const tRaw = Math.max(0, Math.min(1, snapshotProgress - snapshotIdx));
+  // Apply easing so bars accelerate/decelerate smoothly instead of moving linearly
+  const t = easeInOut(tRaw);
+
   const snap1 = snapshots[snapshotIdx];
   const snap2 = snapshots[Math.min(snapshotIdx + 1, snapshots.length - 1)];
 
-  const currentYear = lerp(snap1.year, snap2.year, t);
+  const currentYear = lerp(snap1.year, snap2.year, tRaw);
 
-  const allNames = new Set([
-    ...snap1.entries.map(e => e.name),
-    ...snap2.entries.map(e => e.name),
-  ]);
+  // How many bars are visible on screen at once
+  const NUM_BARS = 12;
+  // Allow a buffer of extra bars that can slide in/out from below
+  const RANK_BUFFER = NUM_BARS + 4;
 
-  const interpolated: RankingEntry[] = [];
-  for (const name of allNames) {
+  // Build rank maps for each snapshot (only within buffer zone)
+  const rankMap1 = new Map<string, number>();
+  const rankMap2 = new Map<string, number>();
+  snap1.entries.forEach((e, i) => { if (i < RANK_BUFFER) rankMap1.set(e.name, i); });
+  snap2.entries.forEach((e, i) => { if (i < RANK_BUFFER) rankMap2.set(e.name, i); });
+
+  // Collect all entities visible in either snapshot
+  const visibleNames = new Set<string>([...rankMap1.keys(), ...rankMap2.keys()]);
+
+  // For each entity: interpolate both VALUE and RANK POSITION
+  const renderEntities = [...visibleNames].map(name => {
     const e1 = snap1.entries.find(e => e.name === name);
     const e2 = snap2.entries.find(e => e.name === name);
-    if (!e1 && !e2) continue;
     const entry = e1 ?? e2!;
-    interpolated.push({
+    // Entities not present in a snapshot start/end just below the visible area
+    const r1 = rankMap1.has(name) ? rankMap1.get(name)! : RANK_BUFFER;
+    const r2 = rankMap2.has(name) ? rankMap2.get(name)! : RANK_BUFFER;
+    return {
       name,
       value: lerp(e1?.value ?? 0, e2?.value ?? 0, t),
       countryCode: entry.countryCode,
       color: entry.color,
-    });
-  }
+      // Smooth rank position: this IS the Y coordinate driver
+      rankPos: lerp(r1, r2, t),
+    };
+  });
 
-  interpolated.sort((a, b) => b.value - a.value);
-  const maxVal = interpolated[0]?.value ?? 1;
-  const numBars = Math.min(interpolated.length, 12);
-  const topBars = interpolated.slice(0, numBars);
+  // Sort by interpolated rank for correct draw order (painters algorithm)
+  renderEntities.sort((a, b) => a.rankPos - b.rankPos);
+
+  // Max value among the visible entities for bar width scaling
+  const maxVal = Math.max(...renderEntities.map(e => e.value), 1);
+
+  // Only draw entities within the visible window (rankPos < NUM_BARS)
+  const topBars = renderEntities.filter(e => e.rankPos < NUM_BARS);
+  const numBars = NUM_BARS;
 
   // ── Layout constants ──────────────────────────────────────────────────────
   const titleFontSz = isVertical ? 24 : 22;
@@ -184,9 +205,16 @@ export function drawFrame(
   const fontSz = Math.max(isVertical ? 13 : 12, Math.min(isVertical ? 16 : 15, barH * 0.44));
   const barRadius = Math.round(barH * 0.16);
 
-  topBars.forEach((entry, i) => {
+  // Clip drawing to the visible bar area so bars that are sliding in/out below don't overflow
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, barAreaY, W, H - barAreaY - footerH);
+  ctx.clip();
+
+  topBars.forEach((entry) => {
+    // Use rankPos (smoothly interpolated fractional rank) for Y — this is the key to smooth motion
     const barW = Math.max(barRadius * 2 + 4, (entry.value / maxVal) * barAreaW);
-    const y = barsStartY + i * (barH + barGap);
+    const y = barsStartY + entry.rankPos * (barH + barGap);
     const midY = y + barH / 2;
 
     // Country name — right-aligned to bar left edge
@@ -246,6 +274,9 @@ export function drawFrame(
     ctx.textBaseline = "middle";
     ctx.fillText(formatValue(entry.value, unit), flagBoxX + flagBoxW + 7, midY);
   });
+
+  // End clipping region for bar area
+  ctx.restore();
 
   // ── Title ─────────────────────────────────────────────────────────────────
   ctx.textAlign = "left";

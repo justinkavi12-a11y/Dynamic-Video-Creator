@@ -23,6 +23,11 @@ export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+// Smooth ease-in-out: slow start, fast middle, slow end
+export function easeInOut(t: number): number {
+  return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+}
+
 export function lerpColor(c1: string, c2: string, t: number): string {
   const h1 = parseInt(c1.slice(1), 16);
   const h2 = parseInt(c2.slice(1), 16);

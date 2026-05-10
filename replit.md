@@ -1,6 +1,6 @@
-# [Project name]
+# BarRace Studio
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A web app that lets users create animated bar chart race videos by entering a topic, letting AI analyze and fetch historical ranking data, choosing visual styles, and exporting via WebCodecs.
 
 ## Run & Operate
 

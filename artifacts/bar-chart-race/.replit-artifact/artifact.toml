@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Bar Chart Race Video Maker"
+version = "1.0.0"
+id = "artifacts/bar-chart-race"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19453
+
+[services.development]
+run = "pnpm --filter @workspace/bar-chart-race run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bar-chart-race", "run", "build" ]
+publicDir = "artifacts/bar-chart-race/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19453"
+BASE_PATH = "/"

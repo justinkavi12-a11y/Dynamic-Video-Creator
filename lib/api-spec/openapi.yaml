@@ -3,20 +3,23 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Bar Chart Race Video Maker API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: topics
+    description: Topic analysis and data fetching
+  - name: templates
+    description: Video style templates
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +27,97 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /topics/analyze:
+    post:
+      operationId: analyzeTopic
+      tags: [topics]
+      summary: Analyze a topic to determine data structure, entities, and categories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TopicAnalysisInput"
+      responses:
+        "200":
+          description: Topic analysis result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopicAnalysis"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /topics/data:
+    post:
+      operationId: fetchTopicData
+      tags: [topics]
+      summary: Fetch ranked time-series data for a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TopicDataInput"
+      responses:
+        "200":
+          description: Time-series ranking data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopicDataResult"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /topics/suggestions:
+    post:
+      operationId: getTopicSuggestions
+      tags: [topics]
+      summary: Get AI-generated visual object/decoration suggestions for a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SuggestionsInput"
+      responses:
+        "200":
+          description: Visual suggestions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestionsResult"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /templates:
+    get:
+      operationId: listTemplates
+      tags: [templates]
+      summary: List all available video style templates
+      responses:
+        "200":
+          description: List of templates
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VideoTemplate"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +128,212 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    TopicAnalysisInput:
+      type: object
+      required:
+        - topic
+      properties:
+        topic:
+          type: string
+          description: The topic to analyze (e.g. "top 10 richest people in India")
+
+    TopicAnalysis:
+      type: object
+      required:
+        - topic
+        - category
+        - unit
+        - entities
+        - dataSource
+        - yearRange
+        - description
+      properties:
+        topic:
+          type: string
+        category:
+          type: string
+          description: Category like "wealth", "sports", "population", "exports"
+        unit:
+          type: string
+          description: Unit of measurement (e.g. "USD Billion", "Goals", "Metric Tons")
+        entities:
+          type: array
+          items:
+            type: string
+          description: List of entity names (people, countries, clubs, etc.)
+        dataSource:
+          type: string
+          description: Recommended data source name
+        yearRange:
+          type: object
+          required: [start, end]
+          properties:
+            start:
+              type: integer
+            end:
+              type: integer
+        description:
+          type: string
+          description: Short description of what this chart shows
+
+    TopicDataInput:
+      type: object
+      required:
+        - topic
+        - category
+        - yearStart
+        - yearEnd
+      properties:
+        topic:
+          type: string
+        category:
+          type: string
+        yearStart:
+          type: integer
+        yearEnd:
+          type: integer
+        topN:
+          type: integer
+          description: How many top items to track (default 15)
+
+    RankingEntry:
+      type: object
+      required:
+        - name
+        - value
+        - countryCode
+      properties:
+        name:
+          type: string
+        value:
+          type: number
+        countryCode:
+          type: string
+          description: ISO 3166-1 alpha-2 country code for flag display
+        color:
+          type: ["string", "null"]
+          description: Suggested bar color hex
+
+    YearSnapshot:
+      type: object
+      required:
+        - year
+        - entries
+      properties:
+        year:
+          type: integer
+        month:
+          type: ["integer", "null"]
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RankingEntry"
+
+    TopicDataResult:
+      type: object
+      required:
+        - topic
+        - unit
+        - snapshots
+        - dataSource
+      properties:
+        topic:
+          type: string
+        unit:
+          type: string
+        dataSource:
+          type: string
+        snapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/YearSnapshot"
+
+    SuggestionsInput:
+      type: object
+      required:
+        - topic
+        - category
+      properties:
+        topic:
+          type: string
+        category:
+          type: string
+
+    VisualSuggestion:
+      type: object
+      required:
+        - id
+        - label
+        - emoji
+        - description
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        emoji:
+          type: string
+          description: Emoji representing the visual object
+        description:
+          type: string
+          description: What this decoration adds to the video
+
+    SuggestionsResult:
+      type: object
+      required:
+        - suggestions
+        - layouts
+        - colorThemes
+      properties:
+        suggestions:
+          type: array
+          items:
+            $ref: "#/components/schemas/VisualSuggestion"
+        layouts:
+          type: array
+          items:
+            type: string
+          description: Suggested layout variant names
+        colorThemes:
+          type: array
+          items:
+            type: string
+          description: Suggested color theme names
+
+    VideoTemplate:
+      type: object
+      required:
+        - id
+        - name
+        - description
+        - preview
+        - barStyle
+        - fontStyle
+        - backgroundStyle
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        preview:
+          type: string
+          description: Emoji or icon representing the template
+        barStyle:
+          type: string
+          description: Bar visual style
+        fontStyle:
+          type: string
+          description: Typography style name
+        backgroundStyle:
+          type: string
+          description: Background style name

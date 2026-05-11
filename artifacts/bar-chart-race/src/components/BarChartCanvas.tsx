@@ -122,9 +122,14 @@ export function drawFrame(
   const snapshotIdx = Math.min(Math.floor(snapshotProgress), snapshots.length - 2);
   const tRaw = Math.max(0, Math.min(1, snapshotProgress - snapshotIdx));
 
-  // Speed-compress rank time by 1.8× so bars reach destination by ~55% of transition,
-  // then lock — gives a very snappy slide. Values stay full easeInOut for smooth display.
-  const tRankFast = Math.min(1, tRaw * 1.8);
+  // Bars always animate in a fixed ~20 frames (~0.67s at 30fps), regardless of video length.
+  // framesPerSnapshot tells us how many total frames each year-to-year transition spans.
+  // speedMultiplier compresses tRaw so bars finish their move in exactly 20 frames,
+  // then lock in place for the remainder of the snapshot window.
+  const framesPerSnapshot = totalFrames / Math.max(snapshots.length - 1, 1);
+  const RANK_ANIM_FRAMES = 20; // fixed: always 20 frames to complete rank move
+  const speedMultiplier = Math.max(1.8, framesPerSnapshot / RANK_ANIM_FRAMES);
+  const tRankFast = Math.min(1, tRaw * speedMultiplier);
   const tRank = easeOutCubic(tRankFast);
   const tValue = easeInOut(tRaw);
 

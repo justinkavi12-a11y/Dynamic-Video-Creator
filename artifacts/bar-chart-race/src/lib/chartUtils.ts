@@ -17,24 +17,25 @@ function withCommas(n: number): string {
 }
 
 /**
- * Format a numeric value to 5-8 visible characters using
- * comma-separated notation with appropriate unit suffix.
- * Targets 6-8 digit display for large numbers (eye-catching).
+ * Format a value showing 7-10 digit characters — the more digits the better.
+ * Strategy: keep raw numbers when ≤ 7 digits; for larger, divide by K/M/B
+ * but keep enough digits so the total display stays at 7-10 chars.
  */
 export function formatValue(value: number, _unit?: string): string {
   if (!isFinite(value) || value === 0) return "0";
   const n = Math.abs(value);
 
-  if (n >= 1e12)  return `${(value / 1e9).toFixed(1)}B`;
-  if (n >= 1e9)   return `${withCommas(value / 1e6)}M`;       // e.g. 1,234M
-  if (n >= 1e8)   return `${withCommas(value / 1e3)}K`;       // e.g. 359,000K
-  if (n >= 1e6)   return `${(value / 1e6).toFixed(2)}M`;     // e.g. 4.50M
-  if (n >= 1e5)   return `${withCommas(value / 1e3)}K`;       // e.g. 123K
-  if (n >= 1e4)   return withCommas(value);                   // e.g. 12,345
-  if (n >= 1e3)   return withCommas(value);                   // e.g. 1,234
-  if (n >= 100)   return value.toFixed(1);                    // e.g. 359.0
-  if (n >= 10)    return value.toFixed(2);                    // e.g. 12.34
-  return value.toFixed(3);                                    // e.g. 4.500
+  // Very large raw numbers → divide to stay in 7-10 char range
+  if (n >= 1e13)  return `${withCommas(value / 1e6)}M`;       // e.g. 1,234,000M  (10 chars)
+  if (n >= 1e10)  return `${withCommas(value / 1e3)}K`;       // e.g. 1,234,000K  (10 chars)
+  if (n >= 1e7)   return `${withCommas(value / 1e3)}K`;       // e.g. 10,000K–9,999,999K (7-9 chars)
+  if (n >= 1e3)   return withCommas(value);                    // e.g. 1,234–9,999,999 (4-9 chars raw)
+
+  // Small values (pre-scaled by AI, e.g. unit="Million"): pad with decimals
+  if (n >= 100)   return value.toFixed(4);                    // e.g. 359.0000  (8 chars)
+  if (n >= 10)    return value.toFixed(5);                    // e.g. 12.34500  (8 chars)
+  if (n >= 1)     return value.toFixed(5);                    // e.g. 3.40000   (7 chars)
+  return value.toFixed(6);                                     // e.g. 0.034000  (8 chars)
 }
 
 export function lerp(a: number, b: number, t: number): number {

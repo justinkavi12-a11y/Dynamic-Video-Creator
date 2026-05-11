@@ -122,9 +122,10 @@ export function drawFrame(
   const snapshotIdx = Math.min(Math.floor(snapshotProgress), snapshots.length - 2);
   const tRaw = Math.max(0, Math.min(1, snapshotProgress - snapshotIdx));
 
-  // easeOutCubic for rank → bars snap quickly to position then glide in
-  // easeInOut for value → numbers/widths change smoothly throughout
-  const tRank = easeOutCubic(tRaw);
+  // Speed-compress rank time by 1.8× so bars reach destination by ~55% of transition,
+  // then lock — gives a very snappy slide. Values stay full easeInOut for smooth display.
+  const tRankFast = Math.min(1, tRaw * 1.8);
+  const tRank = easeOutCubic(tRankFast);
   const tValue = easeInOut(tRaw);
 
   const snap1 = snapshots[snapshotIdx];
@@ -319,7 +320,7 @@ export function drawFrame(
 
   // ── Overlay image ─────────────────────────────────────────────────────────
   if (overlayImage) {
-    const imgW = Math.min(W * 0.20 * settings.overlayScale, 180);
+    const imgW = W * 0.12 * settings.overlayScale;
     const imgH = imgW * (overlayImage.height / overlayImage.width);
     ctx.save();
     ctx.globalAlpha = 0.9;

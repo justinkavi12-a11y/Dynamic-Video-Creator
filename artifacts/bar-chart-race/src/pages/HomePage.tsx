@@ -8,6 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BarChartCanvas, type CanvasSettings, type YearSnapshot } from "@/components/BarChartCanvas";
 import { VideoExporter } from "@/components/VideoExporter";
+import { FONT_OPTIONS, CANVAS_THEMES, CATEGORY_THEME, CATEGORY_FONT } from "@/lib/chartUtils";
 
 type Step = "input" | "analyzing" | "analyzed" | "fetching" | "style" | "preview";
 
@@ -20,6 +21,20 @@ const EXAMPLE_TOPICS = [
 ];
 
 const FPS = 30;
+
+const THEME_LABELS: Record<string, { label: string; swatch: string }> = {
+  "white":             { label: "White",         swatch: "#ffffff" },
+  "dark":              { label: "Dark",           swatch: "#18181b" },
+  "sports-dark":       { label: "Sports",         swatch: "#0d3023" },
+  "tech-dark":         { label: "Tech",           swatch: "#06101f" },
+  "wealth-dark":       { label: "Wealth",         swatch: "#150e02" },
+  "military-dark":     { label: "Military",       swatch: "#131810" },
+  "nature-light":      { label: "Nature",         swatch: "#d1fae5" },
+  "health-light":      { label: "Health",         swatch: "#e0f2fe" },
+  "entertainment-dark":{ label: "Entertainment",  swatch: "#1a0530" },
+  "ocean-dark":        { label: "Ocean",          swatch: "#071929" },
+  "warm-light":        { label: "Warm",           swatch: "#fef3c7" },
+};
 
 export default function HomePage() {
   const [step, setStep] = useState<Step>("input");
@@ -38,7 +53,7 @@ export default function HomePage() {
     template: "classic-white",
     backgroundStyle: "white",
     colorTheme: "Vibrant",
-    fontStyle: "Inter Bold",
+    fontStyle: "inter",
     overlayX: 0.7,
     overlayY: 0.5,
     overlayScale: 1,
@@ -97,6 +112,13 @@ export default function HomePage() {
       setAnalysis(result);
       setStep("analyzed");
 
+      // Auto-apply theme + font based on category
+      if (result?.category) {
+        const themeKey = CATEGORY_THEME[result.category] ?? "white";
+        const fontKey = CATEGORY_FONT[result.category] ?? "inter";
+        setSettings(s => ({ ...s, backgroundStyle: themeKey, fontStyle: fontKey }));
+      }
+
       setSuggestions(null);
       if (result) {
         suggestionsMutation.mutate({ data: { topic: result.topic, category: result.category } }, {
@@ -130,15 +152,6 @@ export default function HomePage() {
     }
   }
 
-  function handleTemplateSelect(t: typeof templates[0]) {
-    setSettings(prev => ({
-      ...prev,
-      template: t.id,
-      backgroundStyle: t.backgroundStyle,
-      fontStyle: t.fontStyle,
-    }));
-  }
-
   function handleDecorationToggle(id: string, emoji: string, label: string) {
     setSelectedDecorations(prev => {
       const next = new Set(prev);
@@ -163,6 +176,44 @@ export default function HomePage() {
   }
 
   const progressPercent = currentFrame / Math.max(totalFrames - 1, 1) * 100;
+
+  const livePreviewCanvas = (
+    <BarChartCanvas
+      snapshots={chartData?.snapshots ?? []}
+      unit={chartData?.unit ?? ""}
+      topic={chartData?.topic ?? ""}
+      dataSource={chartData?.dataSource ?? ""}
+      settings={{ ...settings, overlayImageSrc }}
+      currentFrame={Math.round(currentFrame)}
+      totalFrames={totalFrames}
+    />
+  );
+
+  const playbackControls = (compact = false) => (
+    <div className="flex items-center gap-3 w-full max-w-[640px]">
+      {!compact && (
+        <Button variant="outline" size="sm" onClick={() => { setCurrentFrame(0); setIsPlaying(false); }} data-testid="button-restart">
+          Reset
+        </Button>
+      )}
+      <Button size="sm" variant={compact ? "outline" : "default"} onClick={() => setIsPlaying(p => !p)} data-testid="button-play-pause">
+        {isPlaying ? "Pause" : "Play"}
+      </Button>
+      <div
+        className="flex-1 cursor-pointer"
+        onClick={e => {
+          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const ratio = (e.clientX - rect.left) / rect.width;
+          setCurrentFrame(Math.round(ratio * totalFrames));
+        }}
+      >
+        <Progress value={progressPercent} className={compact ? "h-1.5" : "h-2"} />
+      </div>
+      <span className={`text-muted-foreground w-20 text-right font-mono ${compact ? "text-xs" : "text-sm"}`}>
+        {Math.round(currentFrame / FPS)}s / {durationSecs}s
+      </span>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -234,7 +285,7 @@ export default function HomePage() {
             <div className="grid grid-cols-3 gap-4 mt-4">
               {[
                 { icon: "🌍", title: "Real data", desc: "AI fetches accurate historical statistics" },
-                { icon: "🎨", title: "Custom styles", desc: "Choose templates, layouts, decorations" },
+                { icon: "🎨", title: "Custom styles", desc: "Themed backgrounds, fonts, decorations" },
                 { icon: "🎬", title: "Export video", desc: "WebCodecs renders smooth 30fps video" },
               ].map(f => (
                 <div key={f.title} className="bg-card border rounded-xl p-4 text-center space-y-2">
@@ -349,39 +400,78 @@ export default function HomePage() {
               {/* Duration */}
               <div>
                 <label className="text-sm font-semibold mb-3 block">
-                  Duration: <span className="text-primary">{durationSecs}s</span>
+                  Duration: <span className="text-primary font-bold">{durationSecs}s</span>
+                  <span className="text-muted-foreground font-normal ml-2">
+                    ({durationSecs >= 60 ? `${Math.floor(durationSecs / 60)}m ${durationSecs % 60}s` : ""})
+                  </span>
                 </label>
                 <Slider
-                  min={10} max={600} step={5} value={[durationSecs]}
+                  min={10} max={800} step={5} value={[durationSecs]}
                   onValueChange={([v]) => { setDurationSecs(v); setCurrentFrame(0); }}
                   data-testid="slider-duration"
                 />
                 <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                  <span>10s</span><span>2min</span><span>5min</span><span>10min</span>
+                  <span>10s</span><span>2min</span><span>5min</span><span>10min</span><span>13min</span>
                 </div>
               </div>
 
-              {/* Templates */}
-              {templates.length > 0 && (
-                <div>
-                  <label className="text-sm font-semibold mb-2 block">Template</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {templates.map(t => (
+              {/* Background Theme */}
+              <div>
+                <label className="text-sm font-semibold mb-2 block">Background Theme</label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {Object.entries(THEME_LABELS).map(([key, { label, swatch }]) => {
+                    const theme = CANVAS_THEMES[key];
+                    const isSelected = settings.backgroundStyle === key;
+                    return (
                       <button
-                        key={t.id}
-                        onClick={() => handleTemplateSelect(t)}
-                        className={`p-2.5 rounded-xl border text-left transition-colors
-                          ${settings.template === t.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
-                        data-testid={`button-template-${t.id}`}
+                        key={key}
+                        onClick={() => setSettings(s => ({ ...s, backgroundStyle: key }))}
+                        className={`relative rounded-xl border-2 overflow-hidden transition-all ${
+                          isSelected ? "border-primary ring-2 ring-primary/30 scale-[1.03]" : "border-transparent hover:border-border"
+                        }`}
+                        title={label}
+                        data-testid={`button-theme-${key}`}
                       >
-                        <div className="text-lg mb-1">{t.preview}</div>
-                        <div className="text-xs font-semibold">{t.name}</div>
-                        <div className="text-xs text-muted-foreground line-clamp-1">{t.description}</div>
+                        <div
+                          className="h-10 w-full"
+                          style={{
+                            background: theme.bg2
+                              ? `linear-gradient(135deg, ${theme.bg1} 0%, ${theme.bg2} 100%)`
+                              : swatch,
+                          }}
+                        />
+                        <div
+                          className="text-center py-1 text-xs font-medium truncate px-1"
+                          style={{ background: swatch, color: theme.fg }}
+                        >
+                          {label}
+                        </div>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
+
+              {/* Font */}
+              <div>
+                <label className="text-sm font-semibold mb-2 block">Title Font</label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FONT_OPTIONS.map(f => (
+                    <button
+                      key={f.id}
+                      onClick={() => setSettings(s => ({ ...s, fontStyle: f.id }))}
+                      className={`px-2 py-2.5 rounded-xl border text-center transition-all ${
+                        settings.fontStyle === f.id
+                          ? "border-primary bg-primary/5 text-primary ring-1 ring-primary/20"
+                          : "border-border hover:border-primary/40"
+                      }`}
+                      data-testid={`button-font-${f.id}`}
+                    >
+                      <div className="text-sm leading-tight" style={{ font: f.cssPreview }}>{f.label}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Decorations */}
               {suggestions ? (
@@ -402,21 +492,38 @@ export default function HomePage() {
                       </button>
                     ))}
                   </div>
-                  <div className="mt-2">
-                    <div className="text-xs text-muted-foreground mb-1.5">Layout</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {suggestions.layouts.map(l => (
-                        <button key={l} className="text-xs px-2.5 py-1 rounded-full border border-border hover:border-primary/50 transition-colors"
-                          data-testid={`chip-layout-${l}`}>{l}</button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div className="text-sm font-semibold">Visual Decorations</div>
                   <div className="flex gap-2">
                     {[1,2,3,4].map(i => <Skeleton key={i} className="h-8 w-20 rounded-full" />)}
+                  </div>
+                </div>
+              )}
+
+              {/* Templates (compact) */}
+              {templates.length > 0 && (
+                <div>
+                  <label className="text-sm font-semibold mb-2 block">Quick Presets</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {templates.map(t => (
+                      <button
+                        key={t.id}
+                        onClick={() => setSettings(s => ({
+                          ...s,
+                          template: t.id,
+                          backgroundStyle: t.backgroundStyle,
+                          fontStyle: t.fontStyle,
+                        }))}
+                        className={`p-2.5 rounded-xl border text-left transition-colors
+                          ${settings.template === t.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
+                        data-testid={`button-template-${t.id}`}
+                      >
+                        <div className="text-lg mb-1">{t.preview}</div>
+                        <div className="text-xs font-semibold">{t.name}</div>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -460,33 +567,11 @@ export default function HomePage() {
               </Button>
             </div>
 
-            {/* Live preview panel */}
+            {/* Live preview */}
             <div className="flex flex-col items-center gap-4 sticky top-20">
               <div className="text-sm font-semibold text-muted-foreground">Live Preview</div>
-              <BarChartCanvas
-                snapshots={chartData.snapshots}
-                unit={chartData.unit}
-                topic={chartData.topic}
-                dataSource={chartData.dataSource}
-                settings={{ ...settings, overlayImageSrc }}
-                currentFrame={Math.round(currentFrame)}
-                totalFrames={totalFrames}
-              />
-              <div className="flex items-center gap-3 w-full max-w-[640px]">
-                <Button
-                  variant="outline" size="sm"
-                  onClick={() => { setIsPlaying(p => !p); }}
-                  data-testid="button-play-pause-preview"
-                >
-                  {isPlaying ? "Pause" : "Play"}
-                </Button>
-                <div className="flex-1">
-                  <Progress value={progressPercent} className="h-1.5" />
-                </div>
-                <span className="text-xs text-muted-foreground w-16 text-right">
-                  {Math.round(currentFrame / FPS)}s / {durationSecs}s
-                </span>
-              </div>
+              {livePreviewCanvas}
+              {playbackControls(true)}
             </div>
           </div>
         )}
@@ -504,41 +589,8 @@ export default function HomePage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 flex flex-col items-center gap-4">
-                <BarChartCanvas
-                  snapshots={chartData.snapshots}
-                  unit={chartData.unit}
-                  topic={chartData.topic}
-                  dataSource={chartData.dataSource}
-                  settings={{ ...settings, overlayImageSrc }}
-                  currentFrame={Math.round(currentFrame)}
-                  totalFrames={totalFrames}
-                />
-
-                {/* Playback controls */}
-                <div className="flex items-center gap-3 w-full max-w-[640px]">
-                  <Button variant="outline" size="sm" onClick={() => { setCurrentFrame(0); setIsPlaying(false); }} data-testid="button-restart">
-                    Reset
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => setIsPlaying(p => !p)}
-                    data-testid="button-play-pause"
-                  >
-                    {isPlaying ? "Pause" : "Play"}
-                  </Button>
-                  <div className="flex-1 cursor-pointer" onClick={e => {
-                    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    const ratio = (e.clientX - rect.left) / rect.width;
-                    setCurrentFrame(Math.round(ratio * totalFrames));
-                  }}>
-                    <Progress value={progressPercent} className="h-2" />
-                  </div>
-                  <span className="text-sm text-muted-foreground w-20 text-right font-mono">
-                    {Math.round(currentFrame / FPS)}s / {durationSecs}s
-                  </span>
-                </div>
-
-                {/* Frame scrubber */}
+                {livePreviewCanvas}
+                {playbackControls(false)}
                 <Slider
                   min={0} max={totalFrames - 1} step={1} value={[Math.round(currentFrame)]}
                   onValueChange={([v]) => { setCurrentFrame(v); setIsPlaying(false); }}
@@ -551,26 +603,19 @@ export default function HomePage() {
                 <div className="bg-card border rounded-2xl p-5 space-y-4">
                   <h3 className="font-bold">Export Video</h3>
                   <div className="space-y-2 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Format</span>
-                      <span className="font-medium">{settings.format}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Duration</span>
-                      <span className="font-medium">{durationSecs}s</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">FPS</span>
-                      <span className="font-medium">30 fps</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Resolution</span>
-                      <span className="font-medium">{settings.format === "16:9" ? "1280×720" : "720×1280"}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Codec</span>
-                      <span className="font-medium">VP8 WebM</span>
-                    </div>
+                    {[
+                      ["Format", settings.format],
+                      ["Duration", `${durationSecs}s`],
+                      ["FPS", "30 fps"],
+                      ["Resolution", settings.format === "16:9" ? "1280×720" : "720×1280"],
+                      ["Theme", THEME_LABELS[settings.backgroundStyle]?.label ?? settings.backgroundStyle],
+                      ["Font", FONT_OPTIONS.find(f => f.id === settings.fontStyle)?.label ?? settings.fontStyle],
+                    ].map(([k, v]) => (
+                      <div key={k} className="flex justify-between">
+                        <span className="text-muted-foreground">{k}</span>
+                        <span className="font-medium">{v}</span>
+                      </div>
+                    ))}
                   </div>
                   <VideoExporter
                     snapshots={chartData.snapshots}
@@ -605,7 +650,11 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                <Button variant="outline" className="w-full" onClick={() => { setStep("input"); setTopic(""); setAnalysis(null); setChartData(null); setSuggestions(null); setCurrentFrame(0); setIsPlaying(false); setOverlayImageSrc(undefined); setSelectedDecorations(new Set()); }} data-testid="button-new-video">
+                <Button variant="outline" className="w-full" onClick={() => {
+                  setStep("input"); setTopic(""); setAnalysis(null); setChartData(null);
+                  setSuggestions(null); setCurrentFrame(0); setIsPlaying(false);
+                  setOverlayImageSrc(undefined); setSelectedDecorations(new Set());
+                }} data-testid="button-new-video">
                   Create New Video
                 </Button>
               </div>

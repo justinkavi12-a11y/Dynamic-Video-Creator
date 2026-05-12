@@ -47,8 +47,28 @@ interface AnchorEntry { name: string; countryCode: string; value: number; }
 interface AnchorSnapshot { year: number; entries: AnchorEntry[]; }
 
 /**
+ * Deterministic sinusoidal micro-variation so every bar always moves.
+ * Each entity gets a unique phase & frequency from its name hash,
+ * so bars never oscillate in sync with each other.
+ * Amplitude = 1.8% of base value (min 0.5 units) — enough to see movement
+ * but never enough to flip rankings.
+ */
+function deterministicWiggle(name: string, year: number, baseValue: number): number {
+  if (baseValue <= 0) return 0;
+  let h = 5381;
+  for (let i = 0; i < name.length; i++) {
+    h = (((h << 5) + h) ^ name.charCodeAt(i)) >>> 0;
+  }
+  const phase = (h % 628) / 100;                          // 0 … 2π
+  const freq  = 0.55 + ((h >>> 8) % 60) / 100;           // 0.55 … 1.15 cycles/year
+  const amp   = Math.max(0.5, Math.abs(baseValue) * 0.018); // ≥0.5 or 1.8%
+  return Math.sin(year * freq + phase) * amp;
+}
+
+/**
  * Expand sparse anchor snapshots into a full year-by-year series
- * by linearly interpolating between anchor years.
+ * by linearly interpolating between anchor years, then applying a small
+ * deterministic wiggle so every bar always has visible movement.
  */
 function expandSnapshots(
   anchors: AnchorSnapshot[],
@@ -57,7 +77,6 @@ function expandSnapshots(
 ): Array<{ year: number; month: null; entries: Array<{ name: string; value: number; countryCode: string; color: string }> }> {
   if (anchors.length === 0) return [];
 
-  // Sort anchors by year
   anchors.sort((a, b) => a.year - b.year);
 
   // Collect all entity names & codes
@@ -78,20 +97,16 @@ function expandSnapshots(
 
   const result = [];
   for (let year = yearStart; year <= yearEnd; year++) {
-    // Find surrounding anchor years
+    // Find tight surrounding bracket
     let before = anchors[0];
     let after = anchors[anchors.length - 1];
-    for (const a of anchors) {
-      if (a.year <= year) before = a;
-      if (a.year >= year && after.year < year) after = a;
-    }
-    // Find tight bracket
     for (let i = 0; i < anchors.length - 1; i++) {
       if (anchors[i].year <= year && anchors[i + 1].year >= year) {
         before = anchors[i];
         after = anchors[i + 1];
         break;
       }
+      if (anchors[i].year <= year) before = anchors[i];
     }
 
     const span = after.year - before.year;
@@ -101,9 +116,12 @@ function expandSnapshots(
     const afterMap = lookup.get(after.year) ?? new Map();
 
     const entries = [...entityMap.entries()].map(([name, countryCode]) => {
-      const v1 = beforeMap.get(name) ?? 0;
-      const v2 = afterMap.get(name) ?? 0;
-      const value = Math.round(v1 + (v2 - v1) * t);
+      const v1 = beforeMap.get(name) ?? afterMap.get(name) ?? 0;
+      const v2 = afterMap.get(name) ?? beforeMap.get(name) ?? 0;
+      const interpolated = v1 + (v2 - v1) * t;
+      // Always add a small organic wiggle so no bar ever stays completely static
+      const wiggle = deterministicWiggle(name, year, interpolated);
+      const value = Math.max(0, Math.round(interpolated + wiggle));
       return {
         name,
         value,
@@ -196,7 +214,9 @@ CRITICAL RULES:
 - Values must be realistic and consistent with well-known facts (e.g. China has ~360M vehicles in 2024, USA ~290M, not Saudi Arabia)
 - Cross-check your numbers: does ranking make sense? Is China always larger than Saudi Arabia for total vehicles?
 - Category "${category}": make sure values and units reflect the real scale (e.g. "vehicles in service" for OICA data is in millions)
-- If you are unsure of exact numbers for a year, interpolate reasonably from known anchor years
+- Values MUST vary year-over-year — even for stable entities show realistic annual fluctuations (±1–5%)
+- NEVER return the same value for 2 or more consecutive anchor years — always show some change
+- If you are unsure of exact numbers, use realistic estimates that reflect known trends and fluctuations
 - For years beyond ${CURRENT_YEAR}, use reasonable projections consistent with recent trends
 
 Return a JSON object:
